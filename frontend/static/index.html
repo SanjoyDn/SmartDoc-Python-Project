@@ -1,0 +1,795 @@
+<!--
+SmatDoc - Smart Healthcare Documentation System
+Frontend MVP (static) using Tailwind Play CDN. Connects to FastAPI backend at http://localhost:8000
+Features:
+- Text input with char counter, templates, save draft (localStorage), clear/reset
+- Patient info: patient ID, specialty dropdown, date/time
+- Generate Medical Note -> calls /process-note and /classify
+- Results: structured note (sections), copy, print/export PDF
+- Extracted info cards: Diagnoses, Medications, Symptoms
+- Summary with specialty and confidence indicator
+- Recent notes (last 10) in localStorage
+- Settings: default specialty, dark mode toggle
+- Keyboard shortcuts: Ctrl/Cmd+Enter to Generate, Ctrl/Cmd+S to Save Draft
+-->
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SmatDoc - Smart Healthcare Documentation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @media print {
+      body * { visibility: hidden; }
+      #printArea, #printArea * { visibility: visible; }
+      #printArea { position: absolute; left: 0; top: 0; width: 100%; }
+    }
+  </style>
+</head>
+<body class="h-full bg-slate-50 text-slate-900">
+  <header class="border-b bg-white">
+    <div class="mx-auto max-w-7xl px-4 py-4 flex items-center justify-between">
+      <h1 class="text-2xl font-semibold text-slate-800">SmatDoc - Smart Healthcare Documentation</h1>
+      <div class="flex items-center gap-2">
+        <button id="helpBtn" class="px-3 py-1.5 rounded border text-sm">Help</button>
+        <button id="darkToggle" class="px-3 py-1.5 rounded border text-sm">Dark Mode</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-4 py-6 space-y-6">
+    <!-- User Flow / Controls -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Left: Input Panel -->
+      <div class="bg-white rounded-lg border shadow-sm p-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold">New Patient Note</h2>
+          <span id="statusBadge" class="text-xs px-2 py-1 rounded bg-slate-100 text-slate-600">Idle</span>
+        </div>
+
+        <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-slate-700">Patient ID</label>
+            <input id="patientId" type="text" class="mt-1 w-full rounded border px-3 py-2" placeholder="PT_12345" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700">Medical Specialty</label>
+            <select id="specialty" class="mt-1 w-full rounded border px-3 py-2">
+              <option value="">Auto-detect</option>
+              <option>Cardiology</option>
+              <option>Orthopedics</option>
+              <option>Gastroenterology</option>
+              <option>Neurology</option>
+              <option>General Medicine</option>
+              <option>Surgery</option>
+              <option>Pediatrics</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700">Date & Time</label>
+            <input id="visitDateTime" type="datetime-local" class="mt-1 w-full rounded border px-3 py-2" />
+          </div>
+        </div>
+
+        <div class="mt-4">
+          <div class="flex items-center justify-between">
+            <label for="rawText" class="block text-sm font-medium text-slate-700">Patient Visit Notes / Transcript</label>
+            <div class="text-xs text-slate-500">
+              <span id="charCount">0</span> chars
+            </div>
+          </div>
+          <textarea id="rawText" rows="12" class="mt-1 w-full rounded border px-3 py-2 font-mono" placeholder="Type or paste notes here..."></textarea>
+        </div>
+
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <label class="text-sm text-slate-600">Template:</label>
+          <select id="templateSelect" class="rounded border px-2 py-1 text-sm">
+            <option value="">Choose a template</option>
+            <option value="new_consult">New Patient Consultation</option>
+            <option value="follow_up">Follow-up Visit</option>
+            <option value="ed_visit">Emergency Department Visit</option>
+          </select>
+
+          <div class="ml-auto flex items-center gap-2">
+            <button id="saveDraftBtn" class="px-3 py-1.5 rounded border text-sm" title="Ctrl/Cmd+S">Save draft</button>
+            <button id="clearBtn" class="px-3 py-1.5 rounded border text-sm">Clear</button>
+            <button id="generateBtn" class="px-4 py-1.5 rounded bg-blue-600 text-white text-sm" title="Ctrl/Cmd+Enter">Generate Medical Note</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Results Panel -->
+      <div class="bg-white rounded-lg border shadow-sm p-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold">Results</h2>
+          <div class="flex items-center gap-2">
+            <span id="deptBadge" class="text-xs px-2 py-1 rounded bg-slate-100 text-slate-700">Recommended: -</span>
+            <span id="specialtyBadge" class="text-xs px-2 py-1 rounded bg-slate-100 text-slate-700">Specialty: -</span>
+            <span id="confidenceBadge" class="text-xs px-2 py-1 rounded bg-slate-100 text-slate-700">Confidence: -</span>
+          </div>
+        </div>
+
+        <div class="mt-3 space-y-4" id="printArea">
+          <!-- Structured Medical Note -->
+          <div class="rounded border p-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-semibold">Structured Medical Note</h3>
+              <div class="flex items-center gap-2">
+                <button id="copyNoteBtn" class="px-2 py-1 rounded border text-xs">Copy</button>
+                <button id="printBtn" class="px-2 py-1 rounded border text-xs">Print</button>
+                <button id="pdfBtn" class="px-2 py-1 rounded border text-xs">Export PDF</button>
+              </div>
+            </div>
+            <div id="structuredNote" class="mt-2 text-sm space-y-2">
+              <p class="text-slate-500">No data yet.</p>
+            </div>
+          </div>
+
+          <!-- Extracted Information Cards -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div class="rounded border p-3">
+              <h4 class="font-semibold mb-2">Diagnoses</h4>
+              <ul id="diagList" class="list-disc list-inside text-sm text-slate-700">
+                <li class="text-slate-500">-</li>
+              </ul>
+            </div>
+            <div class="rounded border p-3">
+              <h4 class="font-semibold mb-2">Medications</h4>
+              <ul id="medList" class="list-disc list-inside text-sm text-slate-700">
+                <li class="text-slate-500">-</li>
+              </ul>
+            </div>
+            <div class="rounded border p-3">
+              <h4 class="font-semibold mb-2">Symptoms</h4>
+              <ul id="sympList" class="list-disc list-inside text-sm text-slate-700">
+                <li class="text-slate-500">-</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Summary -->
+          <div class="rounded border p-3">
+            <h4 class="font-semibold mb-2">Summary</h4>
+            <p id="summaryText" class="text-sm text-slate-700">-</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Note Management -->
+    <section class="bg-white rounded-lg border shadow-sm p-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold">Recent Notes</h2>
+        <div class="flex items-center gap-2">
+          <button id="clearHistoryBtn" class="px-3 py-1.5 rounded border text-sm">Clear History</button>
+        </div>
+      </div>
+      <div id="recentNotes" class="mt-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- Settings and Help -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-white rounded-lg border shadow-sm p-4">
+        <h3 class="text-lg font-semibold">Settings</h3>
+        <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-slate-700">Default Specialty</label>
+            <select id="defaultSpecialty" class="mt-1 w-full rounded border px-3 py-2">
+              <option value="">Auto-detect</option>
+              <option>Cardiology</option>
+              <option>Orthopedics</option>
+              <option>Gastroenterology</option>
+              <option>Neurology</option>
+              <option>General Medicine</option>
+              <option>Surgery</option>
+              <option>Pediatrics</option>
+            </select>
+          </div>
+          <div class="flex items-end">
+            <button id="saveSettingsBtn" class="px-3 py-2 rounded border text-sm">Save Settings</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-lg border shadow-sm p-4">
+        <h3 class="text-lg font-semibold">Help</h3>
+        <ul class="mt-2 list-disc list-inside text-sm text-slate-700">
+          <li>Use templates to quickly start a note.</li>
+          <li>Ctrl/Cmd+Enter to Generate the medical note.</li>
+          <li>Ctrl/Cmd+S to Save the current draft locally.</li>
+          <li>Results show structured sections and extracted key info.</li>
+          <li>Use Print or Export PDF to save documentation.</li>
+        </ul>
+      </div>
+    </section>
+    <!-- Root-Cause Analysis -->
+    <section class="bg-white rounded-lg border shadow-sm p-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold">Root-Cause Analysis (by Keyword)</h2>
+      </div>
+      <div class="mt-3 flex items-center gap-2">
+        <input id="rcKeyword" type="text" class="flex-1 rounded border px-3 py-2" placeholder="Select text in transcript or leave blank to auto-pick" />
+        <button id="rcAnalyzeBtn" class="px-3 py-2 rounded bg-indigo-600 text-white text-sm">Analyze</button>
+        <span id="rcStatus" class="text-xs px-2 py-1 rounded bg-slate-100 text-slate-700">Idle</span>
+      </div>
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3" id="rcCounts">
+        <div class="rounded border p-3"><div class="text-sm text-slate-500">No data yet.</div></div>
+      </div>
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="rounded border p-3">
+          <h4 class="font-semibold mb-2">Detected Root Causes</h4>
+          <ul id="rcRootCauses" class="list-disc list-inside text-sm text-slate-700">
+            <li class="text-slate-500">-</li>
+          </ul>
+        </div>
+        <div class="rounded border p-3">
+          <h4 class="font-semibold mb-2">Suggested Remediations</h4>
+          <ul id="rcSuggestions" class="list-disc list-inside text-sm text-slate-700">
+            <li class="text-slate-500">-</li>
+          </ul>
+        </div>
+      </div>
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="rounded border p-3">
+          <h4 class="font-semibold mb-2">Label Stats (Top)</h4>
+          <div id="rcLabelStats" class="text-sm text-slate-700">-</div>
+        </div>
+        <div class="rounded border p-3">
+          <h4 class="font-semibold mb-2">Examples</h4>
+          <div id="rcExamples" class="text-sm text-slate-700">-</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Config
+    const API_BASE = "http://localhost:8000";
+    const DOCTOR_ID = "DR_UI_001";
+    const API_PORTS = [8000, 8001];
+    async function apiFetch(path, init) {
+      for (const port of API_PORTS) {
+        try {
+          const res = await fetch(`http://localhost:${port}${path}`, init);
+          if (res.ok) return res;
+        } catch (e) {
+          // try next
+        }
+      }
+      throw new Error('All API endpoints failed');
+    }
+
+    // Elements
+    const rawTextEl = document.getElementById('rawText');
+    const charCountEl = document.getElementById('charCount');
+    const patientIdEl = document.getElementById('patientId');
+    const specialtyEl = document.getElementById('specialty');
+    const visitDateTimeEl = document.getElementById('visitDateTime');
+    const templateSelectEl = document.getElementById('templateSelect');
+    const generateBtn = document.getElementById('generateBtn');
+    const saveDraftBtn = document.getElementById('saveDraftBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const copyNoteBtn = document.getElementById('copyNoteBtn');
+    const printBtn = document.getElementById('printBtn');
+    const pdfBtn = document.getElementById('pdfBtn');
+    const structuredNoteEl = document.getElementById('structuredNote');
+    const diagListEl = document.getElementById('diagList');
+    const medListEl = document.getElementById('medList');
+    const sympListEl = document.getElementById('sympList');
+    const summaryTextEl = document.getElementById('summaryText');
+    const specialtyBadge = document.getElementById('specialtyBadge');
+    const confidenceBadge = document.getElementById('confidenceBadge');
+    const deptBadge = document.getElementById('deptBadge');
+    const statusBadge = document.getElementById('statusBadge');
+    const recentNotesEl = document.getElementById('recentNotes');
+    const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+    const defaultSpecialtyEl = document.getElementById('defaultSpecialty');
+    const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+    const darkToggle = document.getElementById('darkToggle');
+    const helpBtn = document.getElementById('helpBtn');
+    // Root-cause UI elements
+    const rcKeywordEl = document.getElementById('rcKeyword');
+    const rcAnalyzeBtn = document.getElementById('rcAnalyzeBtn');
+    const rcStatus = document.getElementById('rcStatus');
+    const rcCounts = document.getElementById('rcCounts');
+    const rcRootCauses = document.getElementById('rcRootCauses');
+    const rcSuggestions = document.getElementById('rcSuggestions');
+    const rcLabelStats = document.getElementById('rcLabelStats');
+    const rcExamples = document.getElementById('rcExamples');
+
+    // Init defaults
+    function init() {
+      // Set current datetime
+      const now = new Date();
+      visitDateTimeEl.value = new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,16);
+
+      // Load settings
+      const savedDefaultSpec = localStorage.getItem('defaultSpecialty') || '';
+      defaultSpecialtyEl.value = savedDefaultSpec;
+      if (!specialtyEl.value && savedDefaultSpec) {
+        specialtyEl.value = savedDefaultSpec;
+      }
+
+      // Load draft
+      const draft = JSON.parse(localStorage.getItem('draft') || '{}');
+      if (draft.raw_text) rawTextEl.value = draft.raw_text;
+      if (draft.patient_id) patientIdEl.value = draft.patient_id;
+      if (draft.specialty_hint) specialtyEl.value = draft.specialty_hint;
+      updateCharCount();
+
+      // Load recent notes
+      renderRecentNotes();
+    }
+
+    function updateCharCount() {
+      charCountEl.textContent = (rawTextEl.value || '').length;
+    }
+
+    function setStatus(text, color = 'bg-slate-100 text-slate-600') {
+      statusBadge.className = 'text-xs px-2 py-1 rounded ' + color;
+      statusBadge.textContent = text;
+    }
+
+    function templateText(key) {
+      switch (key) {
+        case 'new_consult':
+          return `Chief complaint: 
+History of Present Illness: 
+Past Medical History: 
+Medications: 
+Allergies: 
+Physical Examination: 
+Assessment: 
+Plan: `;
+        case 'follow_up':
+          return `Follow-up Visit:
+Patient returns for follow-up regarding .
+Symptoms since last visit: 
+Medication changes: 
+Examination: 
+Assessment: 
+Plan: `;
+        case 'ed_visit':
+          return `Emergency Department Visit:
+Patient presented with .
+Onset/duration: 
+Associated symptoms: 
+Interventions provided: 
+Investigations: 
+Disposition: `;
+        default:
+          return '';
+      }
+    }
+
+    function applyTemplate() {
+      const key = templateSelectEl.value;
+      if (!key) return;
+      const t = templateText(key);
+      if (t) {
+        rawTextEl.value = t;
+        updateCharCount();
+      }
+      templateSelectEl.value = '';
+    }
+
+    function saveDraft() {
+      const payload = {
+        raw_text: rawTextEl.value || '',
+        doctor_id: DOCTOR_ID,
+        patient_id: patientIdEl.value || '',
+        specialty_hint: specialtyEl.value || ''
+      };
+      localStorage.setItem('draft', JSON.stringify(payload));
+      setStatus('Draft saved', 'bg-emerald-100 text-emerald-700');
+      setTimeout(() => setStatus('Idle'), 1500);
+    }
+
+    function clearForm() {
+      rawTextEl.value = '';
+      patientIdEl.value = '';
+      // keep specialty selection
+      updateCharCount();
+      setStatus('Cleared', 'bg-slate-100 text-slate-600');
+      structuredNoteEl.innerHTML = '<p class="text-slate-500">No data yet.</p>';
+      diagListEl.innerHTML = '<li class="text-slate-500">-</li>';
+      medListEl.innerHTML = '<li class="text-slate-500">-</li>';
+      sympListEl.innerHTML = '<li class="text-slate-500">-</li>';
+      summaryTextEl.textContent = '-';
+      specialtyBadge.textContent = 'Specialty: -';
+      confidenceBadge.textContent = 'Confidence: -';
+      confidenceBadge.className = 'text-xs px-2 py-1 rounded bg-slate-100 text-slate-700';
+      deptBadge.textContent = 'Recommended: -';
+      deptBadge.className = 'text-xs px-2 py-1 rounded bg-slate-100 text-slate-700';
+    }
+
+    function renderStructured(note) {
+      const lines = [];
+      function addSection(title, content) {
+        if (!content || (Array.isArray(content) && content.length === 0)) return;
+        if (Array.isArray(content)) {
+          lines.push(`<div><span class="font-semibold">${title}:</span> ${content.map(c => escapeHtml(c)).join(', ')}</div>`);
+        } else {
+          lines.push(`<div><span class="font-semibold">${title}:</span> ${escapeHtml(content)}</div>`);
+        }
+      }
+      addSection('Chief Complaint', note.chief_complaint);
+      addSection('History of Present Illness', note.history_present_illness);
+      addSection('Past Medical History', note.past_medical_history);
+      addSection('Medications', note.medications || []);
+      addSection('Allergies', note.allergies || []);
+      addSection('Physical Examination', note.physical_examination);
+      addSection('Assessment', note.assessment);
+      addSection('Plan', note.plan);
+      structuredNoteEl.innerHTML = lines.length ? lines.join('') : '<p class="text-slate-500">No data.</p>';
+    }
+
+    function renderEntities(entities) {
+      const diags = entities.filter(e => e.type === 'DIAGNOSIS').map(e => e.text);
+      const meds  = entities.filter(e => e.type === 'MEDICATION').map(e => e.text);
+      const symps = entities.filter(e => e.type === 'SYMPTOM').map(e => e.text);
+      function renderList(el, items) {
+        if (!items.length) {
+          el.innerHTML = '<li class="text-slate-500">-</li>';
+          return;
+        }
+        el.innerHTML = items.map(i => `<li>• ${escapeHtml(i)}</li>`).join('');
+      }
+      renderList(diagListEl, unique(diags));
+      renderList(medListEl, unique(meds));
+      renderList(sympListEl, unique(symps));
+    }
+
+    function renderSummary(text) {
+      summaryTextEl.textContent = text || '-';
+    }
+
+    function setConfidenceBadge(conf) {
+      let color = 'bg-red-100 text-red-700';
+      if (conf >= 0.8) color = 'bg-emerald-100 text-emerald-700';
+      else if (conf >= 0.6) color = 'bg-amber-100 text-amber-700';
+      confidenceBadge.className = 'text-xs px-2 py-1 rounded ' + color;
+      confidenceBadge.textContent = 'Confidence: ' + (conf ? conf.toFixed(2) : '-');
+    }
+
+    function addRecentNote(entry) {
+      const key = 'notes';
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      list.unshift(entry);
+      const trimmed = list.slice(0, 10);
+      localStorage.setItem(key, JSON.stringify(trimmed));
+      renderRecentNotes();
+    }
+
+    function renderRecentNotes() {
+      const key = 'notes';
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!list.length) {
+        recentNotesEl.innerHTML = '<div class="text-sm text-slate-500">No notes yet.</div>';
+        return;
+      }
+      recentNotesEl.innerHTML = list.map((n, idx) => {
+        const d = new Date(n.time || Date.now());
+        const when = d.toLocaleString();
+        const spec = n.specialty || '-';
+        const summary = (n.summary || '').slice(0, 120);
+        return `
+          <div class="rounded border p-3 space-y-1">
+            <div class="flex items-center justify-between">
+              <div class="text-sm font-medium">#${idx + 1} • ${escapeHtml(spec)}</div>
+              <div class="text-xs text-slate-500">${escapeHtml(when)}</div>
+            </div>
+            <div class="text-sm text-slate-700">${escapeHtml(summary)}${n.summary && n.summary.length > 120 ? '…' : ''}</div>
+            <div class="flex items-center gap-2 pt-1">
+              <button class="px-2 py-1 rounded border text-xs" onclick="loadNote(${idx})">Load</button>
+              <button class="px-2 py-1 rounded border text-xs" onclick="copySummary(${idx})">Copy Summary</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function loadNote(index) {
+      const list = JSON.parse(localStorage.getItem('notes') || '[]');
+      const n = list[index];
+      if (!n) return;
+      rawTextEl.value = n.input?.raw_text || '';
+      patientIdEl.value = n.input?.patient_id || '';
+      specialtyEl.value = n.input?.specialty_hint || '';
+      updateCharCount();
+      renderStructured(n.output?.structured_note || {});
+      renderEntities(n.output?.entities || []);
+      renderSummary(n.output?.summary || '-');
+      specialtyBadge.textContent = 'Specialty: ' + (n.output?.specialty || '-');
+      setConfidenceBadge(n.classify?.specialty?.confidence || 0);
+      setStatus('Loaded note #' + (index + 1));
+    }
+
+    function copySummary(index) {
+      const list = JSON.parse(localStorage.getItem('notes') || '[]');
+      const n = list[index];
+      const text = (n && n.output && n.output.summary) ? n.output.summary : '';
+      if (!text) return;
+      navigator.clipboard.writeText(text).then(() => {
+        setStatus('Summary copied', 'bg-emerald-100 text-emerald-700');
+        setTimeout(() => setStatus('Idle'), 1500);
+      });
+    }
+
+    function unique(arr) {
+      return Array.from(new Set(arr));
+    }
+
+    function escapeHtml(str) {
+      return (str || '').toString()
+        .replace(/&/g, '&')
+        .replace(/</g, '<')
+        .replace(/>/g, '>');
+    }
+
+    function setRcStatus(text, color = 'bg-slate-100 text-slate-700') {
+      rcStatus.className = 'text-xs px-2 py-1 rounded ' + color;
+      rcStatus.textContent = text;
+    }
+
+    async function analyzeRootCauseKeyword() {
+      // Prefer explicit input; else use selected transcript text; else auto-pick from transcript
+      let keyword = (rcKeywordEl?.value || '').trim();
+
+      function getSelectedTextFromTextarea(el) {
+        const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : 0;
+        const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : 0;
+        if (end > start) {
+          return el.value.substring(start, end).trim();
+        }
+        return '';
+      }
+
+      function autoKeywordFromTranscript(text) {
+        const lower = (text || '').toLowerCase();
+        // Try bigrams of meaningful words
+        const bigrams = lower.match(/\b([a-z]{4,})\s+([a-z]{4,})\b/g) || [];
+        if (bigrams.length) {
+          const counts = {};
+          for (const bg of bigrams) counts[bg] = (counts[bg] || 0) + 1;
+          return Object.keys(counts).sort((a,b) => counts[b]-counts[a])[0];
+        }
+        // Fall back to single token frequency, ignoring boilerplate
+        const tokens = lower.match(/[a-z]{5,}/g) || [];
+        const stop = new Set(['patient','history','present','illness','assessment','plan','medications','allergies','examination','follow','visit','emergency','department','note','doctor']);
+        const filtered = tokens.filter(t => !stop.has(t));
+        if (filtered.length) {
+          const counts = {};
+          for (const t of filtered) counts[t] = (counts[t] || 0) + 1;
+          return Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0];
+        }
+        return (tokens[0] || '').trim();
+      }
+
+      if (!keyword) {
+        const sel = getSelectedTextFromTextarea(rawTextEl);
+        if (sel) keyword = sel.replace(/\s+/g, ' ');
+      }
+      if (!keyword) {
+        keyword = autoKeywordFromTranscript(rawTextEl?.value || '');
+      }
+      if (!keyword) {
+        alert('Enter or select a keyword in the transcript to run root-cause analysis.');
+        return;
+      }
+      // Reflect chosen keyword in the input box
+      rcKeywordEl.value = keyword;
+
+      try {
+        setRcStatus('Analyzing (' + keyword + ')...', 'bg-blue-100 text-blue-700');
+        const res = await apiFetch(`/api/rootcause/keyword`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keyword })
+        });
+        if (!res.ok) throw new Error('Request failed');
+        const data = await res.json();
+
+        // KPI cards
+        const dupText = data?.stats?.duplicates?.text || { count: 0, pct: 0 };
+        const imb = data?.stats?.imbalance || {};
+        const leakPct = data?.stats?.leakage_overall_pct ?? 0;
+        rcCounts.innerHTML = `
+          <div class="rounded border p-3">
+            <div class="text-xs text-slate-500">Total Rows</div>
+            <div class="text-lg font-semibold">${data.n_total ?? '-'}</div>
+          </div>
+          <div class="rounded border p-3">
+            <div class="text-xs text-slate-500">Filtered Rows</div>
+            <div class="text-lg font-semibold">${data.n_filtered ?? '-'}</div>
+          </div>
+          <div class="rounded border p-3">
+            <div class="text-xs text-slate-500">Duplicate Texts</div>
+            <div class="text-lg font-semibold">${dupText.count ?? 0} <span class="text-xs text-slate-500">(${dupText.pct ?? 0}%)</span></div>
+          </div>
+          <div class="rounded border p-3">
+            <div class="text-xs text-slate-500">Top Class Share</div>
+            <div class="text-lg font-semibold">${imb.top_share ?? 0}%</div>
+          </div>
+          <div class="rounded border p-3">
+            <div class="text-xs text-slate-500">Gini Imbalance</div>
+            <div class="text-lg font-semibold">${imb.gini ?? 0}</div>
+          </div>
+          <div class="rounded border p-3">
+            <div class="text-xs text-slate-500">Leakage</div>
+            <div class="text-lg font-semibold">${leakPct}%</div>
+          </div>
+        `;
+
+        // Root causes
+        const rc = Array.isArray(data.root_causes) ? data.root_causes : [];
+        rcRootCauses.innerHTML = rc.length ? rc.map(x => `<li>• ${escapeHtml(x)}</li>`).join('') : '<li class="text-slate-500">-</li>';
+
+        // Suggestions
+        const sug = Array.isArray(data.suggestions) ? data.suggestions : [];
+        rcSuggestions.innerHTML = sug.length ? sug.map(x => `<li>• ${escapeHtml(x)}</li>`).join('') : '<li class="text-slate-500">-</li>';
+
+        // Label stats (top 10)
+        const labels = (data.tables?.label_stats || []).slice(0, 10);
+        rcLabelStats.innerHTML = labels.length
+          ? `<ul class="list-disc list-inside">${labels.map(r => `<li>${escapeHtml(r.label)}: ${r.count} (${r.pct}%)</li>`).join('')}</ul>`
+          : '-';
+
+        // Examples (up to 5)
+        const ex = (data.tables?.examples || []).slice(0, 5);
+        rcExamples.innerHTML = ex.length
+          ? `<ul class="list-disc list-inside">${ex.map(r => `<li><span class="font-semibold">${escapeHtml(r.label)}:</span> ${escapeHtml(String(r.text || '').slice(0,160))}${(r.text||'').length>160?'…':''}</li>`).join('')}</ul>`
+          : '-';
+
+        setRcStatus('Done', 'bg-emerald-100 text-emerald-700');
+        setTimeout(() => setRcStatus('Idle'), 1500);
+      } catch (e) {
+        console.error(e);
+        setRcStatus('Error', 'bg-red-100 text-red-700');
+        alert('Error running root-cause analysis.');
+      }
+    }
+
+    async function generateNote() {
+      const raw_text = rawTextEl.value.trim();
+      if (!raw_text) {
+        alert('Please enter patient notes before generating.');
+        return;
+      }
+      const patient_id = patientIdEl.value.trim() || 'PT_UNKNOWN';
+      const specialty_hint = specialtyEl.value.trim() || '';
+      setStatus('Processing...', 'bg-blue-100 text-blue-700');
+      generateBtn.disabled = true;
+
+      try {
+        // Parallel calls: process-note and classify to get confidence
+        const body = JSON.stringify({ raw_text, doctor_id: DOCTOR_ID, patient_id, specialty_hint });
+        const [procRes, classRes] = await Promise.all([
+          apiFetch(`/process-note`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }),
+          apiFetch(`/classify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }),
+        ]);
+
+        if (!procRes.ok) throw new Error('process-note failed');
+        if (!classRes.ok) throw new Error('classify failed');
+
+        const procJson = await procRes.json();
+        const classJson = await classRes.json();
+
+        // Render
+        specialtyBadge.textContent = 'Specialty: ' + (procJson.specialty || '-');
+        const conf = classJson?.specialty?.confidence || 0;
+        setConfidenceBadge(conf);
+        deptBadge.textContent = 'Recommended: ' + (procJson.recommended_department || '-');
+
+        renderStructured(procJson.structured_note || {});
+        renderEntities(procJson.entities || []);
+        renderSummary(procJson.summary || '-');
+
+        // Persist in recent notes
+        addRecentNote({
+          time: Date.now(),
+          specialty: procJson.specialty,
+          summary: procJson.summary,
+          input: { raw_text, patient_id, specialty_hint },
+          output: procJson,
+          classify: classJson,
+        });
+
+        setStatus('Completed', 'bg-emerald-100 text-emerald-700');
+      } catch (e) {
+        console.error(e);
+        setStatus('Error', 'bg-red-100 text-red-700');
+        alert('An error occurred while processing the note.');
+      } finally {
+        generateBtn.disabled = false;
+        // Return to idle after a moment
+        setTimeout(() => setStatus('Idle'), 1500);
+      }
+    }
+
+    // Copy/Print/PDF actions
+    function copyNote() {
+      const text = structuredNoteEl.innerText || '';
+      if (!text) return;
+      navigator.clipboard.writeText(text).then(() => {
+        setStatus('Note copied', 'bg-emerald-100 text-emerald-700');
+        setTimeout(() => setStatus('Idle'), 1500);
+      });
+    }
+    function printNote() { window.print(); }
+    function exportPdf() { window.print(); } // Use system "Save as PDF"
+
+    // Settings
+    function saveSettings() {
+      const val = defaultSpecialtyEl.value || '';
+      localStorage.setItem('defaultSpecialty', val);
+      setStatus('Settings saved', 'bg-emerald-100 text-emerald-700');
+      setTimeout(() => setStatus('Idle'), 1500);
+    }
+
+    function clearHistory() {
+      localStorage.removeItem('notes');
+      renderRecentNotes();
+      setStatus('History cleared');
+    }
+
+    // Dark mode
+    function toggleDark() {
+      const html = document.documentElement;
+      const dark = html.classList.toggle('dark');
+      document.body.classList.toggle('bg-slate-900', dark);
+      document.body.classList.toggle('text-slate-100', dark);
+    }
+
+    // Help
+    function showHelp() {
+      alert([
+        'Tips:',
+        '- Use templates to quickly scaffold notes.',
+        '- Ctrl/Cmd+Enter to Generate, Ctrl/Cmd+S to Save Draft.',
+        '- Use Print or Export PDF to save the structured note.',
+        '- Recent results are saved locally for quick access.'
+      ].join('\n'));
+    }
+
+    // Event wiring
+    rawTextEl.addEventListener('input', updateCharCount);
+    templateSelectEl.addEventListener('change', applyTemplate);
+    saveDraftBtn.addEventListener('click', saveDraft);
+    clearBtn.addEventListener('click', clearForm);
+    generateBtn.addEventListener('click', generateNote);
+    if (rcAnalyzeBtn) rcAnalyzeBtn.addEventListener('click', analyzeRootCauseKeyword);
+    copyNoteBtn.addEventListener('click', copyNote);
+    printBtn.addEventListener('click', printNote);
+    pdfBtn.addEventListener('click', exportPdf);
+    clearHistoryBtn.addEventListener('click', clearHistory);
+    saveSettingsBtn.addEventListener('click', saveSettings);
+    darkToggle.addEventListener('click', toggleDark);
+    helpBtn.addEventListener('click', showHelp);
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      const isMac = navigator.platform.toUpperCase().indexOf('MAC')>=0;
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      if (mod && e.key === 'Enter') {
+        e.preventDefault();
+        generateNote();
+      }
+      if (mod && (e.key.toLowerCase() === 's')) {
+        e.preventDefault();
+        saveDraft();
+      }
+    });
+
+    // Auto-save draft on change (throttled)
+    let saveTimer = null;
+    rawTextEl.addEventListener('input', () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(saveDraft, 1500);
+    });
+
+    init();
+  </script>
+</body>
+</html>

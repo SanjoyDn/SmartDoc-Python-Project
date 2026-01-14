@@ -1,0 +1,58 @@
+# Python bytecode/cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.dylib
+*.egg-info/
+*.egg
+
+# Build artifacts
+build/
+dist/
+.eggs/
+pip-wheel-metadata/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# macOS
+.DS_Store
+
+# Editors/IDE
+.vscode/
+.idea/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs
+*.log
+
+# Coverage/test
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Local env
+.env
+*.env
+backend/.env
+
+# Data and artifacts (keep placeholder only)
+data/*
+!data/.gitkeep
+
+# Reports (keep placeholder only)
+reports/*
+!reports/.gitkeep
+
+# Node (if any in future)
+node_modules/
+
+# Python local packages cache
+__pypackages__/
